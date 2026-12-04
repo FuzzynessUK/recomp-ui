@@ -2021,6 +2021,7 @@ void launcher_model_save_import_preview(LauncherModel* m, int source, const char
     m->save_import_source = source;
     m->save_import_file[source] = 0;
     m->save_import_confirm_open = false;
+    m->save_import_reveal = true;
     m->save_import_error[0] = 0;
     m->save_import_request = 1;
 }
@@ -2069,6 +2070,7 @@ bool launcher_model_save_import_confirm(LauncherModel* m) {
         !launcher_model_save_import_request_confirm(m)) return false;
     m->save_import_confirm_open = false;
     m->save_import_request = 2;
+    m->save_import_reveal = true;
     return true;
 }
 
