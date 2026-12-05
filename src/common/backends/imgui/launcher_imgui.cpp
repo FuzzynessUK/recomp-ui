@@ -70,6 +70,18 @@ extern "C" void recomp_launcher_set_host_frame_hook(RecompLauncherCHostFrame hoo
  s_host_frame=hook;s_host_frame_context=context;
 }
 
+/* Host panel (recomp_launcher_set_host_panel): one dashboard button and a
+ * modal the host draws into. */
+static char s_host_panel_label[64]={0};
+static RecompLauncherCHostPanelDraw s_host_panel_draw=nullptr;
+static RecompLauncherCHostPanelLabel s_host_panel_button=nullptr;
+static void* s_host_panel_context=nullptr;
+extern "C" void recomp_launcher_set_host_panel(const char* label, RecompLauncherCHostPanelDraw draw,
+                                               RecompLauncherCHostPanelLabel button_label, void* context) {
+ snprintf(s_host_panel_label,sizeof(s_host_panel_label),"%s",label?label:"");
+ s_host_panel_draw=draw;s_host_panel_button=button_label;s_host_panel_context=context;
+}
+
 // ---- Dear ImGui version compatibility ----------------------------------------
 // recomp-ui's vendored ImGui is 1.91.x, but a host can reuse its OWN single
 // ImGui copy via recomp_ui.cmake HOST_IMGUI (e.g. gb-recompiled vendors 1.90.4;
@@ -16144,12 +16156,31 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         const float right = ImGui::GetWindowContentRegionMax().x;
         const float y = hdr_top + px(6.0f);
         if (m->view == LNG_VIEW_DASHBOARD) {
-            const int count = 1 + (m->mods ? 1 : 0) +
+            const bool host_panel = s_host_panel_draw && s_host_panel_label[0];
+            const int count = 1 + (m->mods ? 1 : 0) + (host_panel ? 1 : 0) +
                               (m->has_assist_tools ? 1 : 0) +
                               ((m->credits_text && m->credits_text[0]) ? 1 : 0);
             const float w = px(110.0f);
-            const float total = w * count + gap * (count - 1);
+            /* The host panel's button may carry a state ("Archipelago:
+             * connected"), so it gets the width of its text. */
+            char host_text[96] = {0};
+            float host_w = 0.0f;
+            if (host_panel) {
+                if (s_host_panel_button)
+                    s_host_panel_button(s_host_panel_context, host_text, sizeof(host_text));
+                if (!host_text[0])
+                    snprintf(host_text, sizeof(host_text), "%s", s_host_panel_label);
+                host_w = std::max(w, ImGui::CalcTextSize(host_text).x + px(24.0f));
+            }
+            const float total = w * (count - (host_panel ? 1 : 0)) + host_w + gap * (count - 1);
             ImGui::SetCursorPos(ImVec2(right - total, y));
+            if (host_panel) {
+                char id[160];
+                snprintf(id, sizeof(id), "%s###host_panel_button", host_text);
+                if (ImGui::Button(id, ImVec2(host_w, px(34))))
+                    ImGui::OpenPopup("###host_panel");
+                ImGui::SameLine(0, gap);
+            }
             if (ImGui::Button(ui_text("Settings"), ImVec2(w, px(34))))
                 launcher_model_set_view(m, LNG_VIEW_SETTINGS);
             if (m->mods) {
@@ -16167,6 +16198,20 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
                 ImGui::SameLine(0, gap);
                 if (ImGui::Button(ui_text("Credits"), ImVec2(w, px(34))))
                     launcher_model_set_view(m, LNG_VIEW_CREDITS);
+            }
+            if (host_panel) {
+                char title[96];
+                snprintf(title, sizeof(title), "%s###host_panel", s_host_panel_label);
+                const ImGuiViewport* vp = ImGui::GetMainViewport();
+                ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+                ImGui::SetNextWindowSizeConstraints(ImVec2(px(420.0f), 0.0f),
+                                                    ImVec2(vp->Size.x * 0.9f, vp->Size.y * 0.9f));
+                bool open = true;
+                if (ImGui::BeginPopupModal(title, &open, ImGuiWindowFlags_AlwaysAutoResize)) {
+                    if (s_host_panel_draw(s_host_panel_context) || !open)
+                        ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
             }
         } else {
             const float w = px(110.0f);

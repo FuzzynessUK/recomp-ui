@@ -2678,6 +2678,20 @@ void recomp_launcher_unregister_mod_text_paths(
  * Opaque model/platform pointers are borrowed during callback only. */
 typedef void (*RecompLauncherCHostFrame)(void*,void*,void*,unsigned);
 void recomp_launcher_set_host_frame_hook(RecompLauncherCHostFrame hook,void* context);
+
+/* A host-drawn panel. The dashboard gets one more top-level button, `label`;
+ * pressing it opens a modal window titled `label` in which `draw` is called
+ * every frame with the launcher's Dear ImGui context current, so the host
+ * draws with ImGui:: calls (it must link this launcher's ImGui, as in-process
+ * hosts do). `draw` returns nonzero to close the window. `button_label`, when
+ * non-NULL, is called each frame for the button's text (e.g. a connection
+ * state) and writes at most `cap` bytes. Pass draw = NULL to remove the panel.
+ * The label is copied; context is borrowed until the panel is replaced. */
+#define RECOMP_LAUNCHER_HAS_HOST_PANEL 1
+typedef int (*RecompLauncherCHostPanelDraw)(void* context);
+typedef void (*RecompLauncherCHostPanelLabel)(void* context, char* out, size_t cap);
+void recomp_launcher_set_host_panel(const char* label, RecompLauncherCHostPanelDraw draw,
+                                    RecompLauncherCHostPanelLabel button_label, void* context);
 void recomp_launcher_set_window_hidden(int hidden);
 
 /* Valid after run_window returns RECOMP_LAUNCHER_RESULT_RELAUNCH. Copies the
