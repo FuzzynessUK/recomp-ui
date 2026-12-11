@@ -4253,6 +4253,7 @@ static const LauncherTexture& player_pad_art(const LauncherModel* m, int pad_sea
     return has_swap_art ? (digital ? g_pad_digital : g_pad_analog) : g_pad;
 }
 
+static void draw_background_input_box(LauncherModel* m);
 void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w) {
     char id[24];  snprintf(id, sizeof(id), "player%d", p);
     char eb[40];
@@ -4324,6 +4325,7 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
         draw_dot(on, th.good, th.text_muted);
         ImGui::TextColored(on ? col(th.good) : col(th.text_muted), "%s", st);
     }
+    if (p == 0) draw_background_input_box(m);
 
     // Controller pak, directly under Configure (owner decision, 2026-09): the
     // accessory goes INTO this controller, so the pick belongs on this card.
@@ -4430,6 +4432,7 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
         draw_dot(on, th.good, th.text_muted);
         ImGui::TextColored(on ? col(th.good) : col(th.text_muted), "%s", st);
     }
+    if (p == 0) draw_background_input_box(m);
     // Controller pak, under Configure, for a console whose pads take one.
     if (p < launcher_model_pak_ports(m)) {
         ImGui::Dummy(ImVec2(0, px(6)));
@@ -7118,6 +7121,70 @@ static void draw_kb_profile_notes(const LauncherTheme& th) {
 // ControllerSpec.buttons[]/button_count (launcher_system.h) so each system
 // renders its own real vocabulary (SNES: A/B/X/Y/L/R/...; PSX: Triangle/
 // Circle/Cross/Square/L1/L2/R1/R2/L3/R3/...) instead of a hardcoded SNES set.
+static void mod_note_error(LauncherModel* m);
+// Vibration on/off for every controller: the host's [controller] vibration
+// setting, read and saved through the runtime's settings provider (package
+// psx.runtime.settings, page "general"), which also applies it at once.
+// Absent when the runtime does not offer it.
+static void draw_controller_vibration_row(LauncherModel* m, const LauncherTheme& th) {
+    const auto* mods = m ? m->mods : nullptr;
+    if (!mods || !mods->feature_option_get || !mods->feature_set_option ||
+        !mods->feature_count || !mods->feature_get) return;
+    static const char kPkg[] = "psx.runtime.settings", kPage[] = "general",
+                      kId[] = "controller.vibration";
+    RecompLauncherCModFeature feature{};
+    bool found = false;
+    for (int i = 0, n = mods->feature_count(mods->ctx); i < n && !found; ++i)
+        found = mods->feature_get(mods->ctx, i, &feature) &&
+                !std::strcmp(feature.package_id, kPkg) && !std::strcmp(feature.id, kPage);
+    if (!found) return;
+    for (int j = 0; j < feature.option_count; ++j) {
+        RecompLauncherCModOption option{};
+        if (!mods->feature_option_get(mods->ctx, kPkg, kPage, j, &option) ||
+            std::strcmp(option.id, kId)) continue;
+        row_label("Vibration", th);
+        bool on = std::strcmp(option.value, "false") != 0;
+        if (ImGui::Checkbox("##vibration", &on) &&
+            !mods->feature_set_option(mods->ctx, kPkg, kPage, kId, on ? "true" : "false"))
+            mod_note_error(m);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Rumble on every controller. Saved at once and applies straight away.");
+        return;
+    }
+}
+
+// Background input on/off, a tick box on PLAYER 1's card: the host's
+// [controller] background_input setting through the same settings provider
+// as Vibration (applies at once). Absent when the runtime does not offer it.
+static void draw_background_input_box(LauncherModel* m) {
+    const auto* mods = m ? m->mods : nullptr;
+    if (!mods || !mods->feature_option_get || !mods->feature_set_option ||
+        !mods->feature_count || !mods->feature_get) return;
+    static const char kPkg[] = "psx.runtime.settings", kPage[] = "general",
+                      kId[] = "controller.background_input";
+    RecompLauncherCModFeature feature{};
+    bool found = false;
+    for (int i = 0, n = mods->feature_count(mods->ctx); i < n && !found; ++i)
+        found = mods->feature_get(mods->ctx, i, &feature) &&
+                !std::strcmp(feature.package_id, kPkg) && !std::strcmp(feature.id, kPage);
+    if (!found) return;
+    for (int j = 0; j < feature.option_count; ++j) {
+        RecompLauncherCModOption option{};
+        if (!mods->feature_option_get(mods->ctx, kPkg, kPage, j, &option) ||
+            std::strcmp(option.id, kId)) continue;
+        ImGui::Dummy(ImVec2(0, px(4)));
+        bool on = std::strcmp(option.value, "false") != 0;
+        if (ImGui::Checkbox("Background input##bg_input", &on) &&
+            !mods->feature_set_option(mods->ctx, kPkg, kPage, kId, on ? "true" : "false"))
+            mod_note_error(m);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("On: controllers still work while another window has focus.\n"
+                              "Off: the game ignores controllers until you click back into it.\n"
+                              "Saved at once and applies straight away.");
+        return;
+    }
+}
+
 void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
     const int p = m->cfg_player;
     const SystemProfile* cfg_prof = (const SystemProfile*)m->profile;
@@ -7353,6 +7420,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                                  ImGuiSliderFlags_AlwaysClamp))
                 launcher_model_set_deadzone(m, p, dz);
         }
+        if (cfg_psx) draw_controller_vibration_row(m, th);
     } end_panel();
 
     // Pak for THIS controller port, so it's reachable from the Controller page
