@@ -70,16 +70,37 @@ extern "C" void recomp_launcher_set_host_frame_hook(RecompLauncherCHostFrame hoo
  s_host_frame=hook;s_host_frame_context=context;
 }
 
-/* Host panel (recomp_launcher_set_host_panel): one dashboard button and a
- * modal the host draws into. */
-static char s_host_panel_label[64]={0};
-static RecompLauncherCHostPanelDraw s_host_panel_draw=nullptr;
-static RecompLauncherCHostPanelLabel s_host_panel_button=nullptr;
-static void* s_host_panel_context=nullptr;
+/* Host panels (recomp_launcher_set_host_panel): each one a dashboard button and
+ * a modal the host draws into, in the order they were first set. Setting a
+ * label again replaces that panel; a NULL draw removes it. */
+struct HostPanel {
+ char label[64];
+ RecompLauncherCHostPanelDraw draw;
+ RecompLauncherCHostPanelLabel button;
+ void* context;
+};
+static constexpr int kMaxHostPanels=4;
+static HostPanel s_host_panels[kMaxHostPanels]={};
+static int s_host_panel_count=0;
 extern "C" void recomp_launcher_set_host_panel(const char* label, RecompLauncherCHostPanelDraw draw,
                                                RecompLauncherCHostPanelLabel button_label, void* context) {
- snprintf(s_host_panel_label,sizeof(s_host_panel_label),"%s",label?label:"");
- s_host_panel_draw=draw;s_host_panel_button=button_label;s_host_panel_context=context;
+ if(!label||!label[0])return;
+ int i=0;
+ while(i<s_host_panel_count&&strcmp(s_host_panels[i].label,label)!=0)++i;
+ if(!draw){
+  if(i<s_host_panel_count){
+   for(int j=i+1;j<s_host_panel_count;++j)s_host_panels[j-1]=s_host_panels[j];
+   --s_host_panel_count;
+  }
+  return;
+ }
+ if(i==s_host_panel_count){
+  if(s_host_panel_count>=kMaxHostPanels)return;
+  ++s_host_panel_count;
+ }
+ HostPanel& p=s_host_panels[i];
+ snprintf(p.label,sizeof(p.label),"%s",label);
+ p.draw=draw;p.button=button_label;p.context=context;
 }
 
 // ---- Dear ImGui version compatibility ----------------------------------------
@@ -16224,29 +16245,35 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         const float right = ImGui::GetWindowContentRegionMax().x;
         const float y = hdr_top + px(6.0f);
         if (m->view == LNG_VIEW_DASHBOARD) {
-            const bool host_panel = s_host_panel_draw && s_host_panel_label[0];
-            const int count = 1 + (m->mods ? 1 : 0) + (host_panel ? 1 : 0) +
+            const int panels = s_host_panel_count;
+            const int count = 1 + (m->mods ? 1 : 0) + panels +
                               (m->has_assist_tools ? 1 : 0) +
                               ((m->credits_text && m->credits_text[0]) ? 1 : 0);
             const float w = px(110.0f);
-            /* The host panel's button may carry a state ("Archipelago:
+            /* A host panel's button may carry a state ("Archipelago:
              * connected"), so it gets the width of its text. */
-            char host_text[96] = {0};
-            float host_w = 0.0f;
-            if (host_panel) {
-                if (s_host_panel_button)
-                    s_host_panel_button(s_host_panel_context, host_text, sizeof(host_text));
-                if (!host_text[0])
-                    snprintf(host_text, sizeof(host_text), "%s", s_host_panel_label);
-                host_w = std::max(w, ImGui::CalcTextSize(host_text).x + px(24.0f));
+            char host_text[kMaxHostPanels][96] = {};
+            float host_w[kMaxHostPanels] = {};
+            float hosts_w = 0.0f;
+            for (int i = 0; i < panels; ++i) {
+                const HostPanel& p = s_host_panels[i];
+                if (p.button)
+                    p.button(p.context, host_text[i], sizeof(host_text[i]));
+                if (!host_text[i][0])
+                    snprintf(host_text[i], sizeof(host_text[i]), "%s", p.label);
+                host_w[i] = std::max(w, ImGui::CalcTextSize(host_text[i]).x + px(24.0f));
+                hosts_w += host_w[i];
             }
-            const float total = w * (count - (host_panel ? 1 : 0)) + host_w + gap * (count - 1);
+            const float total = w * (count - panels) + hosts_w + gap * (count - 1);
             ImGui::SetCursorPos(ImVec2(right - total, y));
-            if (host_panel) {
-                char id[160];
-                snprintf(id, sizeof(id), "%s###host_panel_button", host_text);
-                if (ImGui::Button(id, ImVec2(host_w, px(34))))
-                    ImGui::OpenPopup("###host_panel");
+            for (int i = 0; i < panels; ++i) {
+                char id[192];
+                snprintf(id, sizeof(id), "%s###host_panel_button_%d", host_text[i], i);
+                if (ImGui::Button(id, ImVec2(host_w[i], px(34)))) {
+                    char popup[32];
+                    snprintf(popup, sizeof(popup), "###host_panel_%d", i);
+                    ImGui::OpenPopup(popup);
+                }
                 ImGui::SameLine(0, gap);
             }
             if (ImGui::Button(ui_text("Settings"), ImVec2(w, px(34))))
@@ -16267,16 +16294,17 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
                 if (ImGui::Button(ui_text("Credits"), ImVec2(w, px(34))))
                     launcher_model_set_view(m, LNG_VIEW_CREDITS);
             }
-            if (host_panel) {
-                char title[96];
-                snprintf(title, sizeof(title), "%s###host_panel", s_host_panel_label);
+            for (int i = 0; i < panels; ++i) {
+                const HostPanel& p = s_host_panels[i];
+                char title[112];
+                snprintf(title, sizeof(title), "%s###host_panel_%d", p.label, i);
                 const ImGuiViewport* vp = ImGui::GetMainViewport();
                 ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
                 ImGui::SetNextWindowSizeConstraints(ImVec2(px(420.0f), 0.0f),
                                                     ImVec2(vp->Size.x * 0.9f, vp->Size.y * 0.9f));
                 bool open = true;
                 if (ImGui::BeginPopupModal(title, &open, ImGuiWindowFlags_AlwaysAutoResize)) {
-                    if (s_host_panel_draw(s_host_panel_context) || !open)
+                    if (p.draw(p.context) || !open)
                         ImGui::CloseCurrentPopup();
                     ImGui::EndPopup();
                 }
